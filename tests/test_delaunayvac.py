@@ -137,6 +137,38 @@ def test_dump_frame_and_bad_dumps():
         assert "frame" in error(dv.read_dump, p)
 
 
+def test_a_void_as_wide_as_the_box_is_flagged():
+    """Around it there is not enough crystal: delaunay counts too many. sba is right."""
+    x, true, L = crystal("bcc", 10, 130, .05, compact=True)
+    r = dv.find(x, L, "bcc", A0["bcc"])
+    assert len(r.vacancies) != len(true) and r.status == "flagged" and "sba" in r.warnings[0]
+    assert len(dv.find(x, L, "bcc", A0["bcc"], "sba").vacancies) == len(true)
+    x, true, L = crystal("bcc", 12, 100, .05, compact=True)
+    r = dv.find(x, L, "bcc", A0["bcc"])
+    assert len(r.vacancies) == len(true) and r.status == "unchecked" and not r.warnings
+
+
+def test_damaged_ends_of_a_dump():
+    x, _, L = crystal("bcc", 9, 4, .04)
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "a.dump"
+        write(p, x, L)
+        whole = p.read_text()
+        p.write_text(whole + "\n\n")
+        assert len(dv.read_dump(p)[3]) == len(x)
+        p.write_text(whole[:-6])  # cut inside the last number
+        assert "cut" in error(dv.read_dump, p)
+        p.write_text(whole + "\n" + whole)
+        assert "frame" in error(dv.read_dump, p)
+        p.write_text(whole + "\n9999 1 1.0 1.0 1.0\n")
+        assert "rows" in error(dv.read_dump, p)
+
+
+def test_wrong_a0_is_named():
+    x, _, L = crystal("bcc", 9, 4, .04)
+    assert "a0" in error(dv.find, x, L, "bcc", 2 * A0["bcc"])
+
+
 def test_examples():
     known = json.loads((EXAMPLES / "expected.json").read_text())
     assert known

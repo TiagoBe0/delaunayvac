@@ -31,7 +31,7 @@ Input: LAMMPS text dump with one frame, orthogonal periodic box, columns `x y z`
 | `auto` | `sba`, or `lsa` if the crystal flowed | when you do not know |
 
 `status` says how far to trust the count: `confirmed` (sba, nothing to warn about), `flagged` (read the warnings), `estimate` (lsa) or `unchecked` (delaunay cannot
-tell whether it is right: compare with `sba`).
+tell whether it is right: compare with `sba`; it is `flagged` if a cluster is too wide for the box).
 
 ## Examples
 
@@ -51,6 +51,8 @@ In a crystal that flowed no method is exact, the count depends a little on `--a0
 
 - Single bcc or fcc crystals in an orthogonal box, periodic along the three axes. No surfaces, grain boundaries or hcp.
 - `delaunay` and `lsa` need the cube axes along the box, and stop with an error if they are not. `sba` does not.
+- `delaunay` counts too many when a cluster is wider than about half the box, or so many vacancies touch that they cross it: the result is `flagged`. In one
+  cluster of 500 in a larger box it missed one. `sba` was exact in both.
 - `lsa` misses vacancies in crystals that are only hot: use `sba` there.
 
 ## Tests

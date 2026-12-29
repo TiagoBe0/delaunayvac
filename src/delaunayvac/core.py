@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.optimize import minimize_scalar
+from scipy.spatial import cKDTree
 
 from . import delaunay, lsa, sba
 from .io import read_dump
@@ -35,7 +36,7 @@ class Result:
     doubtful      sites that only lsa gives: they may be vacancies or free volume. Not counted
     clusters      cluster of each vacancy, 0 the largest: sites up to the midpoint of second and third neighbours, in the crystal at rest
     method        delaunay, sba or lsa: the one that gave the answer
-    status        confirmed: sba, and nothing to warn about. flagged: see warnings. estimate: lsa. unchecked: delaunay, which cannot tell if it is right
+    status        confirmed: sba, and nothing to warn about. flagged: see warnings. estimate: lsa. unchecked: delaunay, which cannot tell if it is right (it is flagged if a group of vacancies is too wide for the box)
     support       share of the walks around the box that agree on its periods; None for delaunay
     a0, scale     lattice parameter, and factors that take the crystal to it along each axis"""
     vacancies: np.ndarray
@@ -105,6 +106,17 @@ def _clusters(v, L, a0, lattice):
     return rank[lab]
 
 
+def _torn(centers, L, a0, lattice):
+    """Whether a group of holes is so wide that delaunay.local_lattice, which takes the images closest to its first hole, puts linked holes on opposite sides."""
+    if len(centers) == 0:
+        return False
+    c, reach = delaunay._canonical(centers), a0 * delaunay.D1NN_REL[lattice] + delaunay.LINK
+    _, first, lab = np.unique(sba._pieces(c, L, reach), return_index=True, return_inverse=True)
+    c = c - L * np.round((c - c[first[lab]]) / L)
+    pairs = cKDTree(np.mod(c, L), boxsize=L).query_pairs(reach, output_type="ndarray")
+    return bool((np.abs(c[pairs[:, 0]] - c[pairs[:, 1]]) > L / 2).any())
+
+
 def find(positions, box, lattice, a0=None, method="delaunay"):
     """Vacancies of one snapshot, as a Result.
 
@@ -138,8 +150,11 @@ def find(positions, box, lattice, a0=None, method="delaunay"):
     none, turned = np.zeros((0, 3)), "the cube axes of the crystal are not those of the box, or are not seen"
     if method == "delaunay":
         if not aligned:
-            raise ValueError(f"{turned}: delaunay needs them there. Try sba")
-        return result(delaunay.detect(x, box, a0, lattice), none, "delaunay", "unchecked", None, [])
+            raise ValueError(f"{turned}: delaunay needs them there. If a0 and the lattice are right, try sba")
+        centers, _ = delaunay.void_centers_widening(x, box, delaunay.delaunay_threshold(a0, lattice))  # with local_lattice, what delaunay.detect does
+        torn = _torn(centers, box, a0, lattice)
+        said = ["a group of vacancies is too wide for this box and the count is probably too high: use sba"] if torn else []
+        return result(delaunay.local_lattice(x, box, centers, a0, lattice), none, "delaunay", "flagged" if torn else "unchecked", None, said)
     M, support, _, certain = sba.periods(x, box, a0, lattice, *crystal[0][:4])
     support = float(support)
     if M is None:

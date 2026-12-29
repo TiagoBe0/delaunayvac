@@ -1,6 +1,7 @@
 """Command line: delaunayvac DUMP --lattice bcc [--method delaunay|sba|lsa|auto]"""
 import argparse
 import json
+import os
 import sys
 
 from . import METHODS, __version__, find_dump
@@ -18,6 +19,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
     ap.add_argument("--version", action="version", version=__version__)
     a = ap.parse_args(argv)
+    if a.out and os.path.exists(a.out):  # before the calculation
+        sys.exit(f"delaunayvac: {a.out} exists")
     try:
         r = find_dump(a.dump, a.lattice, a.a0, a.method)
         if a.out:

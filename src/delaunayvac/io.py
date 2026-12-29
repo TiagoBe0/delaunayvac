@@ -23,11 +23,15 @@ def read_dump(path):
             x = np.loadtxt(f, usecols=[cols.index(q) for q in "xyz"], max_rows=n, ndmin=2, comments=None)
         except ValueError as e:
             raise ValueError(f"broken rows of atoms: {e}") from None
-        rest = f.readline()
+        rest = next((q for q in f if q.strip()), "")
     if rest.startswith("ITEM: TIMESTEP"):
         raise ValueError("the dump has more than one frame: write the one to analyse to its own file")
-    if len(x) != n or rest.strip():
+    if len(x) != n or rest:
         raise ValueError(f"the header says {n} atoms and the dump has {'more' if len(x) == n else len(x)} rows")
+    with open(path, "rb") as f:
+        f.seek(-1, 2)
+        if f.read() != b"\n":
+            raise ValueError("the dump is cut: its last row does not end")
     return step, box[:, 0], box[:, 1] - box[:, 0], x
 
 
