@@ -47,10 +47,10 @@ def write(path, x, L, lo=(0, 0, 0), rows=None, bounds="pp pp pp"):
 def test_every_method_finds_isolated_vacancies():
     for lattice in ("bcc", "fcc"):
         x, true, L = crystal(lattice, 10, 8, .05)
-        for method, status in (("delaunay", "unchecked"), ("sba", "confirmed"), ("lsa", "estimate"), ("auto", "confirmed")):
+        for method, status in (("delaunay", "unchecked"), ("sba", "confirmed")):
             r = dv.find(x, L, lattice, A0[lattice], method)
             assert same(r.vacancies, true, L) and r.status == status, (lattice, method, len(r.vacancies), r.status)
-            assert r.method == ("sba" if method == "auto" else method)
+            assert (r.method, r.mode) == (method, "whole" if method == "sba" else None)
 
 
 def test_delaunay_is_the_default():
@@ -87,7 +87,7 @@ def test_clusters():
 
 
 def test_axes_that_are_not_those_of_the_cube():
-    """[001] [110] [1-10] along the box: SBA counts; the methods that need the cube axes say so instead of counting."""
+    """[001] [110] [1-10] along the box: SBA counts; delaunay says that it cannot."""
     s2, a0, n = np.sqrt(2), 2.86, np.array([12, 9, 9])
     cell = np.array([[0, 0, 0], [0, .5, .5], [.5, .5, 0], [.5, 0, .5]])
     g = np.stack(np.meshgrid(*map(np.arange, n), indexing="ij"), -1).reshape(-1, 1, 3)
@@ -97,8 +97,7 @@ def test_axes_that_are_not_those_of_the_cube():
     y = np.delete(x, gone, 0)
     y = np.mod(y + rng.normal(0, .05, y.shape), L)
     assert same(dv.find(y, L, "bcc", a0, "sba").vacancies, x[gone], L)
-    for method in ("delaunay", "lsa"):
-        assert "axes" in error(dv.find, y, L, "bcc", a0, method)
+    assert "axes" in error(dv.find, y, L, "bcc", a0)
 
 
 def error(f, *a, **k):
@@ -167,6 +166,17 @@ def test_damaged_ends_of_a_dump():
 def test_wrong_a0_is_named():
     x, _, L = crystal("bcc", 9, 4, .04)
     assert "a0" in error(dv.find, x, L, "bcc", 2 * A0["bcc"])
+
+
+def test_sba_picks_the_mode():
+    """Most walks around the box disagree in both: in Fe at 900 K repeated 2 x 2 x 1 because of heat, in the other because it flowed."""
+    _, lo, L, x = dv.read_dump(EXAMPLES / "fe_900K.dump")
+    m = np.array([2, 2, 1])
+    g = np.stack(np.meshgrid(*map(np.arange, m), indexing="ij"), -1).reshape(-1, 1, 3)
+    r = dv.find((x + g * L).reshape(-1, 3), L * m, "bcc", 2.866, "sba")
+    assert r.support < .5 and r.mode == "whole" and len(r.vacancies) == 40, (r.support, r.mode, len(r.vacancies))
+    r = dv.find_dump(EXAMPLES / "fe_flowed.dump", "bcc", 2.8569, "sba")
+    assert r.support < .5 and r.mode == "local" and r.status == "estimate"
 
 
 def test_examples():

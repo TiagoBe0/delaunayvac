@@ -6,9 +6,7 @@
   "removed": 20,
   "counts": {
    "delaunay": 20,
-   "sba": 20,
-   "lsa": 20,
-   "auto": 20
+   "sba": 20
   }
  },
  "ni_wave.dump": {
@@ -18,9 +16,7 @@
   "removed": 20,
   "counts": {
    "delaunay": 27,
-   "sba": 20,
-   "lsa": 20,
-   "auto": 20
+   "sba": 20
   }
  },
  "fe_flowed.dump": {
@@ -30,9 +26,17 @@
   "removed": 100,
   "counts": {
    "delaunay": 108,
-   "sba": 107,
-   "lsa": 104,
-   "auto": 104
+   "sba": 104
+  }
+ },
+ "fe_900K.dump": {
+  "what": "Fe bcc at 900 K, 10 atoms removed",
+  "lattice": "bcc",
+  "a0": 2.866,
+  "removed": 10,
+  "counts": {
+   "delaunay": 1,
+   "sba": 10
   }
  }
 }

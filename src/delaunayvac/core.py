@@ -1,13 +1,14 @@
-"""One call for the three methods.
+"""One call for the two methods.
 
   delaunay  holes of the Delaunay tessellation and a rigid lattice around each (delaunay.py). The base method
-  sba       Site Balance Analysis: numbers all the sites of the crystal, so vacancies minus interstitials is a balance (sba.py)
-  lsa       Local Site Analysis: Delaunay holes and a numbered patch around each, for a crystal that flowed (lsa.py)
-  auto      sba, or lsa if the crystal flowed
+  sba       Site Balance Analysis. It looks at the crystal and takes one of two modes:
+              whole  numbers all the sites of the crystal, so vacancies minus interstitials is a balance (sba.py)
+              local  Delaunay holes and a numbered patch around each, for a crystal that flowed (local.py). An estimate
 
-auto starts with `support`: walks once around the box end on the same atom with another number, the period of that axis. In one crystal all give the same
-period; where it slipped they differ by Burgers vectors. With most walks (MAJORITY) for one answer it is sba. Fewer do not prove that it flowed: heat makes
-walks go wrong, more the longer they are. Then sba is tried if the number of sites is certain, and kept unless it had to take out many pairs (DISORDER).
+The choice starts with `support`: walks once around the box end on the same atom with another number, the period of that axis. In one crystal all give the same
+period; where it slipped they differ by Burgers vectors. With most walks (MAJORITY) for one answer the mode is whole. Fewer do not prove that it flowed: heat
+makes walks go wrong, more the longer they are. Then whole is tried, and kept if it did not have to take out many pairs (DISORDER) and an independent count agrees with
+its number of sites: the volume of the cells of the atoms (`certain`), or the planes along the axes of the box, which the Fourier peaks count (_planes).
 
 Units: Angstrom. Orthogonal periodic box. The crystal is scaled to a0 along the axes of the box if its planes are seen there, so homogeneous strain is undone."""
 import re
@@ -18,31 +19,33 @@ import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.spatial import cKDTree
 
-from . import delaunay, lsa, sba
+from . import delaunay, local, sba
 from .io import read_dump
 
-METHODS = ("delaunay", "sba", "lsa", "auto")
-MAJORITY = 0.5   # support from which auto takes sba at once
-DISORDER = 1e-3  # pairs taken out by sba, per atom, up to which auto keeps it when support is low: 5e-4 at most in hot Fe, 2.4e-3 in an alloy that flowed
+METHODS = ("delaunay", "sba")
+MAJORITY = 0.5   # support from which the crystal is numbered whole at once
+DISORDER = 1e-3  # pairs taken out by whole, per atom, up to which it is kept when support is low: 5e-4 at most in hot Fe, 2.4e-3 in an alloy that flowed
 TURN = 0.15      # largest element of the mean gradient of the bonds, less the identity, in a crystal scaled along its cube axes
 PEAK = 0.02      # least Fourier peak of the planes along an axis, per atom: 0.05 or more in crystals that flowed, 0.003 or less in turned ones
 NOISE = 5        # and in units of 1 / sqrt(atoms), what atoms without order give
-CRYSTAL = 0.5    # lsa: share of atoms with all their bonds below which it says so; 0.68 in the worst frame it was tested on
+WHOLE = 0.1      # cells: how far from an integer the length of the box can be to count planes; 0.04 at most in Fe at 900 K
+CRYSTAL = 0.5    # local: share of atoms with all their bonds below which it says so; 0.68 in the worst frame it was tested on
 
 
 @dataclass
 class Result:
     """vacancies     positions (n, 3) in the coordinates of the input
-    doubtful      sites that only lsa gives: they may be vacancies or free volume. Not counted
+    doubtful      sites that only the local mode gives: they may be vacancies or free volume. Not counted
     clusters      cluster of each vacancy, 0 the largest: sites up to the midpoint of second and third neighbours, in the crystal at rest
-    method        delaunay, sba or lsa: the one that gave the answer
-    status        confirmed: sba, and nothing to warn about. flagged: see warnings. estimate: lsa. unchecked: delaunay, which cannot tell if it is right (it is flagged if a group of vacancies is too wide for the box)
+    method, mode  delaunay (mode None), or sba and the mode that it took: whole or local
+    status        confirmed: whole, and nothing to warn about. flagged: see warnings. estimate: local. unchecked: delaunay, which cannot tell if it is right (it is flagged if a group of vacancies is too wide for the box)
     support       share of the walks around the box that agree on its periods; None for delaunay
     a0, scale     lattice parameter, and factors that take the crystal to it along each axis"""
     vacancies: np.ndarray
     doubtful: np.ndarray
     clusters: np.ndarray
     method: str
+    mode: str | None
     status: str
     support: float | None
     a0: float
@@ -106,6 +109,12 @@ def _clusters(v, L, a0, lattice):
     return rank[lab]
 
 
+def _planes(L, a0, lattice):
+    """Sites of a box of whole cells, or None if L, scaled so that the planes are a0 / 2 apart, is not that of whole cells: slip changes how many planes there are."""
+    n = np.rint(L / a0)
+    return int(len(delaunay.BASIS[lattice]) * np.prod(n)) if np.abs(L / a0 - n).max() < WHOLE else None
+
+
 def _torn(centers, L, a0, lattice):
     """Whether a group of holes is so wide that delaunay.local_lattice, which takes the images closest to its first hole, puts linked holes on opposite sides."""
     if len(centers) == 0:
@@ -123,7 +132,7 @@ def find(positions, box, lattice, a0=None, method="delaunay"):
     positions, box  (n, 3) and the three lengths of the periodic box, whose lower corner is the origin
     lattice         bcc or fcc
     a0              approximate lattice parameter; default, from the volume per atom
-    method          delaunay, sba, lsa or auto. delaunay and lsa need the cube axes along the box"""
+    method          delaunay or sba. delaunay needs the cube axes along the box, and so does sba in a crystal that flowed"""
     if method not in METHODS:
         raise ValueError(f"method must be one of {', '.join(METHODS)}, got {method}")
     pos, L = np.asarray(positions, float), np.asarray(box, float)
@@ -141,11 +150,11 @@ def find(positions, box, lattice, a0=None, method="delaunay"):
         scale, aligned = np.ones(3), False
         x, box, crystal = numbered(scale)
 
-    def result(found, doubtful, used, status, support, said):
+    def result(found, doubtful, mode, status, support, said):
         back = lambda p: sba._inbox(np.reshape(p, (-1, 3)) / scale, L)
         found = back(found)
         lab = _clusters(sba._inbox(found * scale, box), box, a0, lattice)
-        return Result(found, back(doubtful), lab, used, status, support, a0, scale, said)
+        return Result(found, back(doubtful), lab, method, mode, status, support, a0, scale, said)
 
     none, turned = np.zeros((0, 3)), "the cube axes of the crystal are not those of the box, or are not seen"
     if method == "delaunay":
@@ -154,38 +163,38 @@ def find(positions, box, lattice, a0=None, method="delaunay"):
         centers, _ = delaunay.void_centers_widening(x, box, delaunay.delaunay_threshold(a0, lattice))  # with local_lattice, what delaunay.detect does
         torn = _torn(centers, box, a0, lattice)
         said = ["a group of vacancies is too wide for this box and the count is probably too high: use sba"] if torn else []
-        return result(delaunay.local_lattice(x, box, centers, a0, lattice), none, "delaunay", "flagged" if torn else "unchecked", None, said)
+        return result(delaunay.local_lattice(x, box, centers, a0, lattice), none, None, "flagged" if torn else "unchecked", None, said)
     M, support, _, certain = sba.periods(x, box, a0, lattice, *crystal[0][:4])
     support = float(support)
     if M is None:
         raise ValueError("no atom has all its neighbours: a0 or the lattice is wrong, or this is not a crystal")
-    r, said, used = None, [], method
-    if method == "auto":
-        used = "sba" if support > MAJORITY else "lsa"
-        if used == "lsa" and certain:
+    r, whole, said = None, support > MAJORITY, []
+    if not whole:
+        # sites by the planes and by the periods: if they differ, whole, slow in a crystal full of slips, is not worth trying
+        same = aligned and _planes(box, a0, lattice) == abs(sba._adjugate(M)[1]) // (4 if lattice == "bcc" else 2)
+        if certain or same:
             try:
                 r = sba.analyse(x, box, a0, lattice)
             except MemoryError:
-                said.append("sba needs more memory than there is, so it was not tried")
-            if r is not None and r["certain"] and r["dropped"] <= DISORDER * len(x):
-                used = "sba"
-    if used == "sba":
+                said.append("numbering the whole crystal needs more memory than there is, so it was not tried")
+            if r is not None and r["dropped"] <= DISORDER * len(x):
+                whole = r["certain"] or (same and _planes(box, a0, lattice) == r["sites"])
+    if whole:
         r = sba.analyse(x, box, a0, lattice) if r is None else r
         said = [_moved(q, scale) for q in r["warnings"]]
         status = "confirmed" if r["certain"] and not said else "flagged"
         if not aligned:
             said.append(f"{turned}: strain was not undone before counting")
             status = "flagged"
-        return result(r["vacancies"], none, "sba", status, support, said)
+        return result(r["vacancies"], none, "whole", status, support, said)
     if not aligned:
-        raise ValueError(f"{turned}: lsa needs them there" + (", and the crystal is slipped or very disordered, so sba is not safe" if method == "auto" else ""))
-    found, doubtful = lsa.analyse(x, box, a0, lattice, crystal)
-    said.append("the count is an estimate, not a balance of sites and atoms"
-                + (f": the crystal is slipped or very disordered (only {100 * support:.0f} % of the walks around the box agree). If it is only hot, lsa misses"
-                   " most vacancies: compare with sba" if method == "auto" else ""))
+        raise ValueError(f"{turned}, and it is slipped or very disordered: sba needs them there in that case")
+    found, doubtful = local.analyse(x, box, a0, lattice, crystal)
+    said.append(f"the count is an estimate, not a balance of sites and atoms: the crystal is slipped or very disordered (only {100 * support:.0f} % of the walks around"
+                " the box agree). If it did not flow and is only near melting, most vacancies can be missing")
     if crystal[1].mean() < CRYSTAL:
-        said.append(f"only {100 * crystal[1].mean():.0f} % of the atoms have all their neighbours: lsa was never tested on so much disorder")
-    return result(found, doubtful, "lsa", "estimate", support, said)
+        said.append(f"only {100 * crystal[1].mean():.0f} % of the atoms have all their neighbours: the local mode was never tested on so much disorder")
+    return result(found, doubtful, "local", "estimate", support, said)
 
 
 def find_dump(path, lattice, a0=None, method="delaunay"):

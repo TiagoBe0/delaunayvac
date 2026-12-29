@@ -1,4 +1,4 @@
-"""Local Site Analysis (LSA): vacancies of a crystal that flowed, where no numbering holds for all of it.
+"""Local mode of Site Balance Analysis: vacancies of a crystal that flowed, where no numbering holds for all of it.
 
 Delaunay finds the holes, each group of them gets its own numbered patch, and the atoms around tell whether a site is empty. What one patch gets wrong does
 not reach another. The count is an estimate: there is no balance of sites and atoms behind it. In a crystal that is only very hot it misses most vacancies.
