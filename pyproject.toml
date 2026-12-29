@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "delaunayvac"
+version = "0.1.0"
+description = "Vacancies of bcc and fcc crystals from one MD snapshot, without a reference configuration"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.urls]
+Repository = "https://github.com/TiagoBe0/delaunayvac"
+
+[project.scripts]
+delaunayvac = "delaunayvac.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
