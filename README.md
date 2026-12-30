@@ -25,7 +25,7 @@ Python 3.10 or later. `requirements.txt` has the two dependencies, NumPy and Sci
     len(r.vacancies), r.size_histogram, r.status, r.warnings
     len(r.delaunay)                                # what the Delaunay method finds; None if it could not be applied
 
-Input: LAMMPS text dump with one frame, orthogonal periodic box, columns `x y z` in Angstrom. `--a0` is approximate; by default it comes from the volume per atom.
+Input: LAMMPS text dump with one frame (also `.gz`), orthogonal periodic box, in Angstrom, with the columns `x y z`, `xu yu zu`, `xs ys zs` or `xsu ysu zsu`. `--a0` is approximate; by default it comes from the volume per atom.
 
 ## Methods
 
@@ -44,6 +44,9 @@ comparison, and does not change the result or its `status`. `--method delaunay` 
 
 `status` says how far to trust the count: `confirmed` (whole, nothing to warn about), `flagged` (read the warnings), `estimate` (local) or `unchecked` (delaunay cannot
 tell whether it is right: compare with `sba`; it is `flagged` if a cluster is too wide for the box).
+
+Time and memory, on one core: a few seconds for 10 000 atoms, half a minute and 1 GB for 200 000, about 4 minutes and 4 GB for a cascade of a million. A
+crystal that flowed takes longer. Nothing is printed until the end.
 
 ## Examples
 

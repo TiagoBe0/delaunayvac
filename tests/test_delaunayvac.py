@@ -1,13 +1,16 @@
 """python -m pytest, or python tests/test_delaunayvac.py. Synthetic crystals and the dumps of examples/."""
+import gzip
 import json
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
 
 import delaunayvac as dv
+from delaunayvac import __main__ as main_module
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 A0 = {"bcc": 2.86, "fcc": 3.52}
@@ -195,6 +198,67 @@ def test_damaged_ends_of_a_dump():
         assert "frame" in error(dv.read_dump, p)
         p.write_text(whole + "\n9999 1 1.0 1.0 1.0\n")
         assert "rows" in error(dv.read_dump, p)
+
+
+def test_forms_of_a_dump():
+    """What LAMMPS writes by default (xs ys zs), unwrapped positions, compressed files and the optional headers give the same positions."""
+    x, _, L = crystal("bcc", 9, 4, .04)
+    lo = np.array([-10., 5., 100.])
+    with tempfile.TemporaryDirectory() as d:
+        p, z = Path(d) / "a.dump", Path(d) / "a.dump.gz"
+        write(p, x, L, lo)
+        text = p.read_text()
+        want = dv.read_dump(p)[3]
+        z.write_bytes(gzip.compress(text.encode()))
+        assert np.array_equal(dv.read_dump(z)[3], want)
+        z.write_bytes(z.read_bytes()[:-2000])
+        assert "cut" in error(dv.read_dump, z)
+        p.write_text("ITEM: UNITS\nmetal\nITEM: TIME\n0.5\n" + text)
+        assert np.array_equal(dv.read_dump(p)[3], want)
+        p.write_text(text.replace("x y z", "xu yu zu"))
+        assert np.array_equal(dv.read_dump(p)[3], want)
+        for names in ("xs ys zs", "xsu ysu zsu"):
+            write(p, x / L, L)
+            q = p.read_text().replace("x y z", names).split("ITEM: ATOMS")
+            head = q[0].split("BOUNDS pp pp pp\n")[0] + "BOUNDS pp pp pp\n" + "".join(f"{a} {a + b}\n" for a, b in zip(lo, L))
+            p.write_text(head + "ITEM: ATOMS" + q[1])
+            assert np.abs(dv.read_dump(p)[3] - want).max() < 1e-4
+        p.write_text(text.replace("x y z", "vx vy vz"))
+        assert "columns" in error(dv.read_dump, p)
+        p.write_text(text.replace("BOUNDS pp", "BOUNDS xy xz yz pp"))
+        assert "orthogonal" in error(dv.read_dump, p)
+        for junk in (b"", b"\x00\xff\x8b\x01" * 50, b"hello\n"):
+            p.write_bytes(junk)
+            assert "not a LAMMPS" in error(dv.read_dump, p)
+
+
+def test_damaged_headers_and_other_units():
+    x, _, L = crystal("bcc", 9, 4, .04)
+    with tempfile.TemporaryDirectory() as d, warnings.catch_warnings():
+        warnings.simplefilter("error")
+        p = Path(d) / "a.dump"
+        write(p, x, L)
+        good = p.read_text()
+        for u in ("nano", "si", "lj", "electron"):
+            p.write_text(f"ITEM: UNITS\n{u}\n" + good)
+            assert "units" in error(dv.read_dump, p)
+        q = good.split("\n")
+        for change in ({5: "0", 6: "0", 7: "0"}, {5: "0"}, {5: ""}, {3: "9" * 23}, {3: "abc"}, {1: ""}):
+            p.write_text("\n".join(change.get(i, s) for i, s in enumerate(q)))
+            assert "header" in error(dv.read_dump, p), change
+        p.write_text("\n".join(q[:9]) + "\n")
+        assert "rows" in error(dv.read_dump, p)
+        p.write_text("\n".join(q[:20] + [""] + q[20:]))
+        assert len(dv.read_dump(p)[3]) == len(x)
+        p.write_text("\n".join(q[:9] + ["1 1 1e30 1.0 1.0"] + q[10:]))
+        assert "far" in error(dv.read_dump, p)
+        write(p, x / L, L)
+        assert "fractions" in error(dv.read_dump, p)
+
+
+def test_many_warnings_are_cut_in_the_terminal():
+    lines = main_module.warning_lines([f"w{k}" for k in range(30)])
+    assert len(lines) == main_module.SHOWN + 1 and "25 more" in lines[-1] and main_module.warning_lines(["a"]) == ["warning    a"]
 
 
 def test_wrong_a0_is_named():

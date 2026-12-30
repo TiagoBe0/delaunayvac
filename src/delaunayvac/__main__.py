@@ -9,10 +9,17 @@ from scipy.spatial import QhullError
 from . import METHODS, __version__, find_dump
 from .io import write_csv
 
+SHOWN = 5  # warnings printed; a large cascade can have hundreds
+
+
+def warning_lines(said):
+    more = [f"warning    and {len(said) - SHOWN} more: --json gives them all"] if len(said) > SHOWN else []
+    return ["warning    " + q for q in said[:SHOWN]] + more
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="delaunayvac", description="Vacancies of a bcc or fcc crystal in one LAMMPS dump, without a reference configuration.")
-    ap.add_argument("dump", help="text dump: one frame, orthogonal periodic box, columns x y z (Angstrom)")
+    ap.add_argument("dump", help="text dump: one frame, orthogonal periodic box, Angstrom, columns x y z, xu yu zu or xs ys zs; .gz too")
     ap.add_argument("--lattice", required=True, choices=("bcc", "fcc"))
     ap.add_argument("--a0", type=float, help="approximate lattice parameter (Angstrom); default, from the volume per atom")
     ap.add_argument("--method", default="both", choices=METHODS, help="both (default), delaunay, or sba, Site Balance Analysis: it numbers the whole crystal, or "
@@ -42,8 +49,8 @@ def main(argv=None):
     if r.method == "both":
         print("delaunay   " + "  ".join(q for q in ("" if r.delaunay is None else str(len(r.delaunay)), r.delaunay_note) if q))
     print("clusters   " + (", ".join(f"{n} of size {s}" for s, n in r.size_histogram.items()) or "none"))
-    for q in r.warnings:
-        print("warning    " + q)
+    for q in warning_lines(r.warnings):
+        print(q)
 
 
 if __name__ == "__main__":
