@@ -53,9 +53,36 @@ def test_every_method_finds_isolated_vacancies():
             assert (r.method, r.mode) == (method, "whole" if method == "sba" else None)
 
 
-def test_delaunay_is_the_default():
-    x, _, L = crystal("bcc", 8, 3, .05)
-    assert dv.find(x, L, "bcc").method == "delaunay"
+def test_both_methods_are_applied_by_default():
+    x, true, L = crystal("bcc", 8, 3, .05)
+    r = dv.find(x, L, "bcc")
+    assert (r.method, r.mode, r.status) == ("both", "whole", "confirmed") and same(r.vacancies, true, L)
+    assert same(r.delaunay, true, L) and r.delaunay_note == ""
+
+
+def test_both_gives_what_each_method_gives():
+    for name, q in json.loads((EXAMPLES / "expected.json").read_text()).items():
+        r = dv.find_dump(EXAMPLES / name, q["lattice"], q["a0"])
+        assert (len(r.vacancies), len(r.delaunay)) == (q["counts"]["sba"], q["counts"]["delaunay"]), name
+
+
+def test_both_goes_on_if_delaunay_cannot():
+    x, true, L = crystal("bcc", 10, 0, .05)
+    r = dv.find(x, L + [0, 0, 15], "bcc")
+    assert r.delaunay is None and "surface" in r.delaunay_note and r.mode == "whole" and r.status == "flagged"
+
+
+def test_both_keeps_sba_if_delaunay_runs_out_of_memory():
+    x, true, L = crystal("bcc", 8, 3, .05)
+
+    def full(*a, **k):
+        raise MemoryError
+    old, dv.delaunay.local_lattice = dv.delaunay.local_lattice, full
+    try:
+        r = dv.find(x, L, "bcc")
+    finally:
+        dv.delaunay.local_lattice = old
+    assert same(r.vacancies, true, L) and r.delaunay is None and "memory" in r.delaunay_note
 
 
 def test_no_vacancies():
@@ -97,7 +124,9 @@ def test_axes_that_are_not_those_of_the_cube():
     y = np.delete(x, gone, 0)
     y = np.mod(y + rng.normal(0, .05, y.shape), L)
     assert same(dv.find(y, L, "bcc", a0, "sba").vacancies, x[gone], L)
-    assert "axes" in error(dv.find, y, L, "bcc", a0)
+    assert "axes" in error(dv.find, y, L, "bcc", a0, "delaunay")
+    r = dv.find(y, L, "bcc", a0)
+    assert same(r.vacancies, x[gone], L) and r.delaunay is None and "axes" in r.delaunay_note
 
 
 def error(f, *a, **k):
@@ -139,12 +168,17 @@ def test_dump_frame_and_bad_dumps():
 def test_a_void_as_wide_as_the_box_is_flagged():
     """Around it there is not enough crystal: delaunay counts too many. sba is right."""
     x, true, L = crystal("bcc", 10, 130, .05, compact=True)
-    r = dv.find(x, L, "bcc", A0["bcc"])
+    r = dv.find(x, L, "bcc", A0["bcc"], "delaunay")
     assert len(r.vacancies) != len(true) and r.status == "flagged" and "sba" in r.warnings[0]
     assert len(dv.find(x, L, "bcc", A0["bcc"], "sba").vacancies) == len(true)
     x, true, L = crystal("bcc", 12, 100, .05, compact=True)
-    r = dv.find(x, L, "bcc", A0["bcc"])
+    r = dv.find(x, L, "bcc", A0["bcc"], "delaunay")
     assert len(r.vacancies) == len(true) and r.status == "unchecked" and not r.warnings
+
+
+def test_delaunay_says_that_there_is_empty_space():
+    x, _, L = crystal("bcc", 10, 0, .05)
+    assert "surface" in error(dv.find, x, L + [0, 0, 15], "bcc", None, "delaunay")
 
 
 def test_damaged_ends_of_a_dump():
@@ -197,6 +231,8 @@ def test_command_line():
         q = run(p, "--lattice", "fcc", "--method", "sba", "--json", "--out", out)
         r = json.loads(q.stdout)
         assert r["n_vacancies"] == 4 and r["method"] == "sba" and r["status"] == "confirmed" and len(out.read_text().splitlines()) == 5
+        q = run(p, "--lattice", "fcc")
+        assert q.returncode == 0 and "vacancies  4" in q.stdout and "delaunay   4" in q.stdout
         q = run(p, "--lattice", "fcc", "--out", out)
         assert q.returncode != 0 and "exists" in q.stderr and "Traceback" not in q.stderr
         q = run(str(p) + "x", "--lattice", "fcc")

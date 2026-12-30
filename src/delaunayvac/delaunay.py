@@ -130,6 +130,8 @@ def local_lattice(pos, L, centers, a0, lattice="bcc", r_site=None, r_loc=R_LOC, 
         mid = cu.mean(axis=0)
         rad = np.max(np.linalg.norm(cu - mid, axis=1))
         near = pos[atree.query_ball_point(np.mod(mid, L), rad + r_loc)]
+        if len(near) == 0:
+            raise ValueError("a hole has no crystal around it: a free surface or empty space in the box, or a wrong a0")
         near = mid + (near - mid) - L * np.round((near - mid) / L)
         # lattice translation: start at an atom, refine with the mean residual
         t = near[np.argmin(np.linalg.norm(near - mid, axis=1))]
@@ -144,7 +146,7 @@ def local_lattice(pos, L, centers, a0, lattice="bcc", r_site=None, r_loc=R_LOC, 
         cc = np.array(np.meshgrid(g, g, g, indexing="ij")).reshape(3, -1).T
         base = t + a0 * np.round((mid - t) / a0)
         sites = base + (cc[:, None] + basis[None]).reshape(-1, 3) * a0
-        dmin = np.min(np.linalg.norm(sites[:, None] - cu[None], axis=2), axis=1)
+        dmin = cKDTree(cu).query(sites)[0]
         sites = sites[dmin < r_site]
         if len(sites) == 0:
             continue

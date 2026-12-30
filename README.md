@@ -4,27 +4,37 @@ Vacancies of a bcc or fcc crystal from one MD snapshot. It needs no initial conf
 
 ## Install
 
-    pip install git+https://github.com/TiagoBe0/delaunayvac.git
+    pip install delaunayvac
 
-Python 3.10 or later, NumPy and SciPy. (Not on PyPI yet.)
+or, from a copy of the repository:
+
+    git clone https://github.com/TiagoBe0/delaunayvac.git
+    cd delaunayvac
+    pip install -r requirements.txt
+    pip install .
+
+Python 3.10 or later. `requirements.txt` has the two dependencies, NumPy and SciPy; `pip install` brings them by itself.
 
 ## Use
 
-    delaunayvac dump.file --lattice bcc                            # Delaunay
-    delaunayvac dump.file --lattice bcc --method sba               # Site Balance Analysis
-    delaunayvac dump.file --lattice fcc --a0 3.52 --method sba --out sites.csv
+    delaunayvac dump.file --lattice bcc
+    delaunayvac dump.file --lattice fcc --a0 3.52 --out sites.csv
 
     import delaunayvac as dv
-    r = dv.find_dump("dump.file", "bcc", method="sba")             # or dv.find(positions, box, "bcc", method="sba")
+    r = dv.find_dump("dump.file", "bcc")             # or dv.find(positions, box, "bcc")
     len(r.vacancies), r.size_histogram, r.status, r.warnings
+    len(r.delaunay)                                # what the Delaunay method finds; None if it could not be applied
 
 Input: LAMMPS text dump with one frame, orthogonal periodic box, columns `x y z` in Angstrom. `--a0` is approximate; by default it comes from the volume per atom.
 
 ## Methods
 
+Both methods are applied by default. The vacancies of the result are those of `sba`; the count of `delaunay` is printed next to it as a
+comparison, and does not change the result or its `status`. `--method delaunay` or `--method sba` applies only one.
+
 | `--method` | What it does | When |
 |---|---|---|
-| `delaunay` (default) | finds the holes of the Delaunay tessellation and lays a rigid lattice around each | crystals at rest, near room temperature, or homogeneously strained |
+| `delaunay` | finds the holes of the Delaunay tessellation and lays a rigid lattice around each | crystals at rest, near room temperature, or homogeneously strained |
 | `sba` | Site Balance Analysis: numbers the sites of the crystal by walking its bonds and finds the empty ones | also displacement waves, high temperature and plastic flow |
 
 `sba` looks at the crystal and takes one of two modes by itself; `mode` in the output says which:
@@ -47,14 +57,15 @@ tell whether it is right: compare with `sba`; it is `flagged` if a cluster is to
 | `ni_wave.dump`: Ni at 300 K, displaced by a shear wave of 0.5 a0 | 20 | 27 | 20 | whole |
 | `fe_flowed.dump`: Fe stretched by MD until it flowed | 100 | 108 | 104 | local |
 
-    delaunayvac examples/ni_wave.dump --lattice fcc --a0 3.533 --method sba
+    delaunayvac examples/ni_wave.dump --lattice fcc --a0 3.533
 
 In a crystal that flowed no method is exact, the count depends a little on `--a0` (`sba` gives 106 without it), and the flow itself can create vacancies.
 
 ## Limits
 
 - Single bcc or fcc crystals in an orthogonal box, periodic along the three axes. No surfaces, grain boundaries or hcp.
-- `delaunay` needs the cube axes along the box, and so does `sba` if the crystal flowed. They stop with an error if they are not.
+- `delaunay` needs the cube axes along the box, and so does `sba` if the crystal flowed. They stop with an error if they are not; by default, if only
+  `delaunay` needs them, the result of `sba` comes with a note.
 - `delaunay` counts too many when a cluster is wider than about half the box, or so many vacancies touch that they cross it: the result is `flagged`. In one
   cluster of 500 in a larger box it missed one. `sba` was exact in both.
 - The local mode misses vacancies in crystals that did not flow and are only near melting. `sba` avoids it there, but it can fail to tell: read the warning.

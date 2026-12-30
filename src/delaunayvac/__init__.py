@@ -3,5 +3,5 @@ from . import delaunay, local, sba
 from .core import METHODS, Result, find, find_dump
 from .io import read_dump
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = ["METHODS", "Result", "find", "find_dump", "read_dump", "delaunay", "sba", "local"]

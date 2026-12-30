@@ -1,6 +1,6 @@
-"""One call for the two methods.
+"""One call for the two methods, which are both applied by default: the vacancies are those of sba, and those of delaunay go with them (Result.delaunay).
 
-  delaunay  holes of the Delaunay tessellation and a rigid lattice around each (delaunay.py). The base method
+  delaunay  holes of the Delaunay tessellation and a rigid lattice around each (delaunay.py)
   sba       Site Balance Analysis. It looks at the crystal and takes one of two modes:
               whole  numbers all the sites of the crystal, so vacancies minus interstitials is a balance (sba.py)
               local  Delaunay holes and a numbered patch around each, for a crystal that flowed (local.py). An estimate
@@ -17,12 +17,12 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.optimize import minimize_scalar
-from scipy.spatial import cKDTree
+from scipy.spatial import QhullError, cKDTree
 
 from . import delaunay, local, sba
 from .io import read_dump
 
-METHODS = ("delaunay", "sba")
+METHODS = ("both", "delaunay", "sba")
 MAJORITY = 0.5   # support from which the crystal is numbered whole at once
 DISORDER = 1e-3  # pairs taken out by whole, per atom, up to which it is kept when support is low: 5e-4 at most in hot Fe, 2.4e-3 in an alloy that flowed
 TURN = 0.15      # largest element of the mean gradient of the bonds, less the identity, in a crystal scaled along its cube axes
@@ -37,10 +37,12 @@ class Result:
     """vacancies     positions (n, 3) in the coordinates of the input
     doubtful      sites that only the local mode gives: they may be vacancies or free volume. Not counted
     clusters      cluster of each vacancy, 0 the largest: sites up to the midpoint of second and third neighbours, in the crystal at rest
-    method, mode  delaunay (mode None), or sba and the mode that it took: whole or local
+    method, mode  both, delaunay or sba, and the mode that sba took: whole or local (None for delaunay)
     status        confirmed: whole, and nothing to warn about. flagged: see warnings. estimate: local. unchecked: delaunay, which cannot tell if it is right (it is flagged if a group of vacancies is too wide for the box)
     support       share of the walks around the box that agree on its periods; None for delaunay
-    a0, scale     lattice parameter, and factors that take the crystal to it along each axis"""
+    a0, scale     lattice parameter, and factors that take the crystal to it along each axis
+    delaunay      method both: the vacancies that delaunay finds, None if it could not be applied. They change neither vacancies nor status
+    delaunay_note method both: why it could not, or why its count is probably wrong; empty if there is nothing to say"""
     vacancies: np.ndarray
     doubtful: np.ndarray
     clusters: np.ndarray
@@ -51,6 +53,8 @@ class Result:
     a0: float
     scale: np.ndarray
     warnings: list
+    delaunay: np.ndarray | None = None
+    delaunay_note: str = ""
 
     @property
     def size_histogram(self):
@@ -126,13 +130,13 @@ def _torn(centers, L, a0, lattice):
     return bool((np.abs(c[pairs[:, 0]] - c[pairs[:, 1]]) > L / 2).any())
 
 
-def find(positions, box, lattice, a0=None, method="delaunay"):
+def find(positions, box, lattice, a0=None, method="both"):
     """Vacancies of one snapshot, as a Result.
 
     positions, box  (n, 3) and the three lengths of the periodic box, whose lower corner is the origin
     lattice         bcc or fcc
     a0              approximate lattice parameter; default, from the volume per atom
-    method          delaunay or sba. delaunay needs the cube axes along the box, and so does sba in a crystal that flowed"""
+    method          both, delaunay or sba. delaunay needs the cube axes along the box, and so does sba in a crystal that flowed"""
     if method not in METHODS:
         raise ValueError(f"method must be one of {', '.join(METHODS)}, got {method}")
     pos, L = np.asarray(positions, float), np.asarray(box, float)
@@ -157,13 +161,34 @@ def find(positions, box, lattice, a0=None, method="delaunay"):
         return Result(found, back(doubtful), lab, method, mode, status, support, a0, scale, said)
 
     none, turned = np.zeros((0, 3)), "the cube axes of the crystal are not those of the box, or are not seen"
-    if method == "delaunay":
+
+    def tessellated():
+        """What delaunay finds, and what there is to say about it."""
         if not aligned:
             raise ValueError(f"{turned}: delaunay needs them there. If a0 and the lattice are right, try sba")
         centers, _ = delaunay.void_centers_widening(x, box, delaunay.delaunay_threshold(a0, lattice))  # with local_lattice, what delaunay.detect does
         torn = _torn(centers, box, a0, lattice)
         said = ["a group of vacancies is too wide for this box and the count is probably too high: use sba"] if torn else []
-        return result(delaunay.local_lattice(x, box, centers, a0, lattice), none, None, "flagged" if torn else "unchecked", None, said)
+        return delaunay.local_lattice(x, box, centers, a0, lattice), said
+
+    if method == "delaunay":
+        found, said = tessellated()
+        return result(found, none, None, "flagged" if said else "unchecked", None, said)
+    r = _balanced(x, box, a0, lattice, crystal, scale, aligned, turned, result)
+    if method == "both":
+        try:
+            found, said = tessellated()
+            r.delaunay, r.delaunay_note = sba._inbox(found / scale, L), "".join(said)
+        except (ValueError, QhullError) as e:
+            r.delaunay_note = f"not applied: {str(e).splitlines()[0]}"
+        except MemoryError:
+            r.delaunay_note = "not applied: not enough memory"
+    return r
+
+
+def _balanced(x, box, a0, lattice, crystal, scale, aligned, turned, result):
+    """The method sba on the scaled crystal: it picks the mode. result: the function of find() that makes the Result."""
+    none = np.zeros((0, 3))
     M, support, _, certain = sba.periods(x, box, a0, lattice, *crystal[0][:4])
     support = float(support)
     if M is None:
@@ -197,9 +222,11 @@ def find(positions, box, lattice, a0=None, method="delaunay"):
     return result(found, doubtful, "local", "estimate", support, said)
 
 
-def find_dump(path, lattice, a0=None, method="delaunay"):
+def find_dump(path, lattice, a0=None, method="both"):
     """find() on a LAMMPS text dump with one frame. Positions in the coordinates of the dump."""
     _, lo, L, x = read_dump(path)
     r = find(x - lo, L, lattice, a0, method)
     r.vacancies, r.doubtful = r.vacancies + lo, r.doubtful + lo
+    if r.delaunay is not None:
+        r.delaunay = r.delaunay + lo
     return r
